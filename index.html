@@ -622,6 +622,33 @@
             flex-shrink: 0;
         }
 
+        /* SYNC STATUS */
+        .sync-badge {
+            display: inline-block;
+            font-size: 0.74rem;
+            font-weight: 700;
+            padding: 3px 9px;
+            border-radius: 999px;
+            background: #e2e8f0;
+            color: #475569;
+            margin-top: 6px;
+        }
+        .sync-badge.ok {
+            background: var(--hadir-soft);
+            color: var(--hadir);
+            border: 1px solid #bbf7d0;
+        }
+        .sync-badge.loading {
+            background: var(--izin-soft);
+            color: var(--izin);
+            border: 1px solid #bfdbfe;
+        }
+        .sync-badge.error {
+            background: var(--danger-soft);
+            color: var(--danger);
+            border: 1px solid #fecaca;
+        }
+
         /* MODAL */
         .modal-backdrop {
             position: fixed;
@@ -890,7 +917,8 @@
     <section class="card" id="rekap-section">
         <div class="no-print">
             <h2 class="card-title">Rekap &amp; Daftar Kehadiran PTK</h2>
-            <p class="card-desc">Semua 33 data PTK langsung terlihat dan tersimpan di perangkat ini.</p>
+            <p class="card-desc">Tersinkronisasi langsung dengan Google Sheets database sekolah.</p>
+            <div id="sync-status" class="sync-badge">Menunggu sinkronisasi...</div>
 
             <div style="margin-top:12px;">
                 <label class="form-label" for="attendance-date">Tanggal Absensi</label>
@@ -927,12 +955,13 @@
 
             <!-- TOMBOL AKSI -->
             <div class="stack" style="gap:8px;">
+                <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-cloud">Muat Ulang Data dari Google Sheets</button>
                 <button type="button" class="btn btn-primary btn-sm" id="btn-copy-wa">Salin Rekap WhatsApp</button>
                 <div class="btn-row">
                     <button type="button" class="btn btn-dark btn-sm" id="btn-export-csv">Unduh CSV</button>
                     <button type="button" class="btn btn-outline btn-sm" id="btn-print">Cetak</button>
                 </div>
-                <button type="button" class="btn btn-danger-outline btn-sm" id="btn-reset">Reset Hari Ini</button>
+                <button type="button" class="btn btn-danger-outline btn-sm" id="btn-reset">Reset Lokal Hari Ini</button>
             </div>
         </div>
 
@@ -943,7 +972,7 @@
     </section>
 
     <footer class="app-footer no-print">
-        SD Islam As-Sunnah Bagek Nyaka &bull; Tersimpan lokal (localStorage)
+        SD Islam As-Sunnah Bagek Nyaka &bull; Terhubung ke Google Sheets
     </footer>
 </main>
 
@@ -963,8 +992,8 @@
 <!-- MODAL KONFIRMASI RESET -->
 <div class="modal-backdrop no-print" id="confirm-modal">
     <div class="modal-card">
-        <div class="modal-title">Reset Data Hari Ini?</div>
-        <p class="modal-text" id="confirm-modal-text">Seluruh data absensi dan foto pada tanggal ini akan dihapus permanen dari perangkat ini.</p>
+        <div class="modal-title">Reset Data Lokal Hari Ini?</div>
+        <p class="modal-text" id="confirm-modal-text">Seluruh cache absensi pada tanggal ini akan dihapus dari perangkat ini. Data di Google Sheets tetap aman.</p>
         <div class="btn-row">
             <button type="button" class="btn btn-outline btn-sm" id="btn-cancel-reset">Batal</button>
             <button type="button" class="btn btn-danger btn-sm" id="btn-confirm-reset">Ya, Reset</button>
@@ -982,7 +1011,10 @@
 (function () {
     "use strict";
 
-    // Daftar lengkap 33 PTK persis sesuai urutan dan ejaan
+    // === URL GOOGLE APPS SCRIPT DATABASE ===
+    const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbynqsb4SiZ_YhngpxwuYgxDSolSCoubGzboVrkA9PLTxo_vsERBvjyVWT-sacuxqWCoGQ/exec";
+
+    // Daftar lengkap 33 PTK SD Islam As-Sunnah Bagek Nyaka
     const PTK_LIST = [
         "Agusman Hadi, S.Pd",
         "Ahmad Muzawirin",
@@ -1019,55 +1051,87 @@
         "Zukhruf Farizi, S.Pd"
     ];
 
-    const STORAGE_PREFIX = "absensi_ptk_assunnah_v4_";
-    const PULANG_SCHEDULE_MINUTES = 16 * 60 + 30; // 16:30
+    const STORAGE_PREFIX = "absensi_ptk_sdi_assunnah_";
+    const CHECKOUT_TARGET_HOUR = 16;
+    const CHECKOUT_TARGET_MIN = 30;
 
-    // State aplikasi
-    let currentDateKey = getTodayISO();
-    let attendanceData = {};
-    let activeUserIdx = null;
-    let selectedStatus = "Hadir";
-    let draftPhotoIn = "";
-    let camStream = null;
-    let camFacingMode = "environment";
+    // State Aplikasi
+    let currentUser = "";
+    let currentStatus = "Hadir";
+    let capturedPhotoBase64 = "";
+    let cameraStream = null;
+    let facingMode = "environment";
+    let currentDateData = {};
 
     // Elemen DOM
-    const elClock = document.getElementById("live-clock");
-    const elDate = document.getElementById("live-date");
-    const elPtkSelect = document.getElementById("ptk-select");
+    const elLiveDate = document.getElementById("live-date");
+    const elLiveClock = document.getElementById("live-clock");
+    const elPrintDateLabel = document.getElementById("print-date-label");
+    const elPrintSummary = document.getElementById("print-summary");
+
     const elLoginSection = document.getElementById("login-section");
     const elAbsenSection = document.getElementById("absen-section");
+    const elPtkSelect = document.getElementById("ptk-select");
+    const elBtnLogin = document.getElementById("btn-login");
+    const elBtnLogout = document.getElementById("btn-logout");
     const elActiveUserName = document.getElementById("active-user-name");
     const elActiveUserDate = document.getElementById("active-user-date");
+
     const elTabBtnIn = document.getElementById("tab-btn-in");
     const elTabBtnOut = document.getElementById("tab-btn-out");
     const elPanelIn = document.getElementById("panel-in");
     const elPanelOut = document.getElementById("panel-out");
+
+    const elBadgeTimeIn = document.getElementById("badge-time-in");
     const elUserNote = document.getElementById("user-note");
-    const elStatusPills = document.querySelectorAll(".status-pill");
     const elCameraSectionIn = document.getElementById("camera-section-in");
     const elVideoIn = document.getElementById("video-in");
     const elPreviewIn = document.getElementById("preview-in");
     const elPlaceholderIn = document.getElementById("placeholder-in");
     const elErrorIn = document.getElementById("error-in");
-    const elBtnOpenCam = document.getElementById("btn-open-cam-in");
+    const elBtnOpenCamIn = document.getElementById("btn-open-cam-in");
     const elCamActiveControls = document.getElementById("cam-active-controls");
-    const elBtnCapture = document.getElementById("btn-capture-in");
-    const elBtnSwitch = document.getElementById("btn-switch-in");
-    const elBtnRetake = document.getElementById("btn-retake-in");
+    const elBtnCaptureIn = document.getElementById("btn-capture-in");
+    const elBtnSwitchIn = document.getElementById("btn-switch-in");
+    const elBtnRetakeIn = document.getElementById("btn-retake-in");
+    const elBtnSaveIn = document.getElementById("btn-save-in");
+
+    const elBadgeTimeOut = document.getElementById("badge-time-out");
     const elCheckoutStatusBox = document.getElementById("checkout-status-box");
     const elEarlyReasonBox = document.getElementById("early-reason-box");
     const elEarlyReasonSelect = document.getElementById("early-reason-select");
     const elEarlyReasonDetail = document.getElementById("early-reason-detail");
     const elEarlyReasonError = document.getElementById("early-reason-error");
     const elBtnSaveOut = document.getElementById("btn-save-out");
-    const elAttendanceDate = document.getElementById("attendance-date");
-    const elPtkCardsList = document.getElementById("ptk-cards-list");
-    const elCanvas = document.getElementById("capture-canvas");
 
-    // ========================
-    // UTILITAS WAKTU & TEKS
-    // ========================
+    const elAttendanceDate = document.getElementById("attendance-date");
+    const elSyncStatus = document.getElementById("sync-status");
+    const elStatTotal = document.getElementById("stat-total");
+    const elStatHadir = document.getElementById("stat-hadir");
+    const elStatIzin = document.getElementById("stat-izin");
+    const elStatSakit = document.getElementById("stat-sakit");
+    const elStatBelum = document.getElementById("stat-belum");
+    const elStatPulang = document.getElementById("stat-pulang");
+    const elPtkCardsList = document.getElementById("ptk-cards-list");
+
+    const elBtnRefreshCloud = document.getElementById("btn-refresh-cloud");
+    const elBtnCopyWa = document.getElementById("btn-copy-wa");
+    const elBtnExportCsv = document.getElementById("btn-export-csv");
+    const elBtnPrint = document.getElementById("btn-print");
+    const elBtnReset = document.getElementById("btn-reset");
+
+    const elPhotoModal = document.getElementById("photo-modal");
+    const elPhotoModalTitle = document.getElementById("photo-modal-title");
+    const elPhotoModalImg = document.getElementById("photo-modal-img");
+    const elBtnClosePhotoModal = document.getElementById("btn-close-photo-modal");
+
+    const elConfirmModal = document.getElementById("confirm-modal");
+    const elBtnCancelReset = document.getElementById("btn-cancel-reset");
+    const elBtnConfirmReset = document.getElementById("btn-confirm-reset");
+    const elCanvas = document.getElementById("capture-canvas");
+    const elToastWrap = document.getElementById("toast-wrap");
+
+    // --- UTILITAS TANGGAL & WAKTU ---
     function getTodayISO() {
         const now = new Date();
         const y = now.getFullYear();
@@ -1076,648 +1140,609 @@
         return `${y}-${m}-${d}`;
     }
 
-    function getCurrentTimeHM() {
+    function getTimeHM() {
         const now = new Date();
-        return String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+        return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     }
 
-    function getNowMinutes() {
-        const now = new Date();
-        return now.getHours() * 60 + now.getMinutes();
-    }
-
-    function isEarlyCheckoutNow() {
-        return getNowMinutes() < PULANG_SCHEDULE_MINUTES;
-    }
-
-    function formatDateIndo(iso) {
-        if (!iso) return "-";
-        const [y, m, d] = iso.split("-").map(Number);
-        return new Intl.DateTimeFormat("id-ID", {
+    function formatIndoDate(isoStr) {
+        if (!isoStr) return "-";
+        const parts = isoStr.split("-");
+        if (parts.length !== 3) return isoStr;
+        const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+        return dt.toLocaleDateString("id-ID", {
             weekday: "long",
             day: "numeric",
             month: "long",
             year: "numeric"
-        }).format(new Date(y, m - 1, d));
+        });
     }
 
-    function formatDateShortIndo(iso) {
-        if (!iso) return "-";
-        const [y, m, d] = iso.split("-").map(Number);
-        return new Intl.DateTimeFormat("id-ID", {
-            day: "numeric",
-            month: "long",
-            year: "numeric"
-        }).format(new Date(y, m - 1, d));
-    }
-
-    function updateClock() {
+    function isBeforeCheckoutTime() {
         const now = new Date();
-        const h = String(now.getHours()).padStart(2, "0");
-        const m = String(now.getMinutes()).padStart(2, "0");
-        const s = String(now.getSeconds()).padStart(2, "0");
-        elClock.textContent = `${h}:${m}:${s}`;
-        elDate.textContent = new Intl.DateTimeFormat("id-ID", {
-            weekday: "short",
-            day: "numeric",
-            month: "short",
-            year: "numeric"
-        }).format(now);
-
-        if (activeUserIdx !== null && !elPanelOut.classList.contains("hidden")) {
-            updateCheckoutUI();
-        }
+        const currentMins = now.getHours() * 60 + now.getMinutes();
+        const targetMins = CHECKOUT_TARGET_HOUR * 60 + CHECKOUT_TARGET_MIN;
+        return currentMins < targetMins;
     }
 
-    function escapeHtml(str) {
+    function showToast(msg, type = "") {
         const div = document.createElement("div");
-        div.textContent = str == null ? "" : String(str);
-        return div.innerHTML;
-    }
-
-    function showToast(msg, type = "info") {
-        const wrap = document.getElementById("toast-wrap");
-        const t = document.createElement("div");
-        t.className = `toast ${type}`;
-        t.textContent = msg;
-        wrap.appendChild(t);
-        requestAnimationFrame(() => t.classList.add("show"));
+        div.className = `toast ${type}`;
+        div.textContent = msg;
+        elToastWrap.appendChild(div);
+        requestAnimationFrame(() => div.classList.add("show"));
         setTimeout(() => {
-            t.classList.remove("show");
-            setTimeout(() => t.remove(), 220);
-        }, 2800);
+            div.classList.remove("show");
+            setTimeout(() => div.remove(), 250);
+        }, 3200);
     }
 
-    // ========================
-    // PENYIMPANAN LOCALSTORAGE
-    // ========================
-    function loadData(dateKey) {
+    function setSyncBadge(text, cls = "") {
+        elSyncStatus.textContent = text;
+        elSyncStatus.className = `sync-badge ${cls}`;
+    }
+
+    // --- PENYIMPANAN LOKAL (CACHE) ---
+    function loadLocalData(dateStr) {
         try {
-            const raw = localStorage.getItem(STORAGE_PREFIX + dateKey);
-            attendanceData = raw ? JSON.parse(raw) : {};
-        } catch (err) {
-            attendanceData = {};
+            const raw = localStorage.getItem(STORAGE_PREFIX + dateStr);
+            return raw ? JSON.parse(raw) : {};
+        } catch (e) {
+            return {};
         }
     }
 
-    function saveData() {
+    function saveLocalData(dateStr, dataObj) {
         try {
-            localStorage.setItem(STORAGE_PREFIX + currentDateKey, JSON.stringify(attendanceData));
-            return true;
+            localStorage.setItem(STORAGE_PREFIX + dateStr, JSON.stringify(dataObj));
+        } catch (e) {
+            console.warn("Gagal simpan cache lokal:", e);
+        }
+    }
+
+    // --- KONEKSI GOOGLE SHEETS ---
+    async function kirimKeGoogleSheets(payload) {
+        try {
+            const res = await fetch(GOOGLE_SCRIPT_URL, {
+                method: "POST",
+                headers: { "Content-Type": "text/plain;charset=utf-8" },
+                body: JSON.stringify(payload)
+            });
+            return await res.json();
         } catch (err) {
-            showToast("Memori browser penuh. Hapus/reset data lama.", "error");
+            console.error("Gagal kirim ke Google Sheets:", err);
+            return { ok: false, error: err.message };
+        }
+    }
+
+    async function ambilDariGoogleSheets(dateStr) {
+        setSyncBadge("Mengambil data dari Google Sheets...", "loading");
+        try {
+            const res = await fetch(`${GOOGLE_SCRIPT_URL}?date=${encodeURIComponent(dateStr)}`);
+            const json = await res.json();
+            if (json && json.ok && Array.isArray(json.records)) {
+                const merged = { ...loadLocalData(dateStr) };
+                json.records.forEach(r => {
+                    if (!r.name) return;
+                    merged[r.name] = {
+                        status: r.status || "",
+                        checkInTime: r.checkInTime || "",
+                        note: r.note || "",
+                        photoUrl: r.photoUrl || (merged[r.name] && merged[r.name].photoUrl) || "",
+                        checkOutTime: r.checkOutTime || "",
+                        checkOutStatus: r.checkOutStatus || "",
+                        earlyReason: r.earlyReason || ""
+                    };
+                });
+                currentDateData = merged;
+                saveLocalData(dateStr, currentDateData);
+                renderRekap();
+                setSyncBadge(`Tersinkron (${json.records.length} data dari server)`, "ok");
+                return true;
+            } else {
+                setSyncBadge("Gagal membaca respons server", "error");
+                return false;
+            }
+        } catch (err) {
+            console.error("Gagal ambil data:", err);
+            setSyncBadge("Offline / Gagal terhubung ke Google Sheets", "error");
             return false;
         }
     }
 
-    function populateDropdown() {
-        PTK_LIST.forEach((name, idx) => {
+    // --- INISIALISASI DROPDOWN PTK ---
+    function populateSelect() {
+        PTK_LIST.forEach(name => {
             const opt = document.createElement("option");
-            opt.value = String(idx);
-            opt.textContent = `${idx + 1}. ${name}`;
+            opt.value = name;
+            opt.textContent = name;
             elPtkSelect.appendChild(opt);
         });
     }
 
-    // ========================
-    // KAMERA REAL-TIME (MASUK)
-    // ========================
+    // --- JAM REAL-TIME ---
+    function updateClock() {
+        const now = new Date();
+        elLiveDate.textContent = now.toLocaleDateString("id-ID", {
+            weekday: "long",
+            day: "numeric",
+            month: "long",
+            year: "numeric"
+        });
+        elLiveClock.textContent = now.toLocaleTimeString("id-ID", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit"
+        });
+        if (!elAbsenSection.classList.contains("hidden") && !elPanelOut.classList.contains("hidden")) {
+            updateCheckoutUI();
+        }
+    }
+
+    // --- KAMERA REAL-TIME ---
     function stopCamera() {
-        if (camStream) {
-            camStream.getTracks().forEach(track => track.stop());
-            camStream = null;
+        if (cameraStream) {
+            cameraStream.getTracks().forEach(track => track.stop());
+            cameraStream = null;
         }
         elVideoIn.srcObject = null;
         elVideoIn.classList.add("hidden");
         elCamActiveControls.classList.add("hidden");
     }
 
-    function showCamError(msg) {
-        elErrorIn.textContent = msg;
-        elErrorIn.style.display = "block";
-    }
-
-    function clearCamError() {
-        elErrorIn.textContent = "";
+    async function startCamera() {
         elErrorIn.style.display = "none";
-    }
-
-    async function openCamera() {
         stopCamera();
-        clearCamError();
-
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            showCamError("Browser ini tidak mendukung kamera real-time. Gunakan Chrome atau Safari versi terbaru melalui HTTPS.");
+            elErrorIn.textContent = "Browser Anda tidak mendukung akses kamera langsung.";
+            elErrorIn.style.display = "block";
             return;
         }
-
         try {
-            camStream = await navigator.mediaDevices.getUserMedia({
-                video: {
-                    facingMode: { ideal: camFacingMode },
-                    width: { ideal: 640 },
-                    height: { ideal: 480 }
-                },
+            cameraStream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: { ideal: facingMode }, width: { ideal: 640 }, height: { ideal: 480 } },
                 audio: false
             });
-
-            elVideoIn.srcObject = camStream;
+            elVideoIn.srcObject = cameraStream;
             elVideoIn.classList.remove("hidden");
             elPreviewIn.classList.add("hidden");
             elPlaceholderIn.classList.add("hidden");
-
-            elBtnOpenCam.classList.add("hidden");
-            elBtnRetake.classList.add("hidden");
+            elBtnOpenCamIn.classList.add("hidden");
+            elBtnRetakeIn.classList.add("hidden");
             elCamActiveControls.classList.remove("hidden");
         } catch (err) {
-            let msg = "Gagal mengakses kamera.";
-            if (err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
-                msg = "Izin kamera ditolak. Silakan izinkan kamera di pengaturan browser Anda lalu coba lagi.";
-            } else if (err && (err.name === "NotFoundError" || err.name === "DevicesNotFoundError")) {
-                msg = "Kamera tidak ditemukan pada perangkat ini.";
-            } else if (err && (err.name === "NotReadableError" || err.name === "TrackStartError")) {
-                msg = "Kamera sedang dipakai aplikasi lain. Tutup aplikasi tersebut lalu coba lagi.";
-            }
-            showCamError(msg);
-            elBtnOpenCam.classList.remove("hidden");
+            elErrorIn.textContent = "Gagal membuka kamera. Pastikan izin kamera diizinkan dan situs dibuka lewat HTTPS (bukan iframe Google Sites).";
+            elErrorIn.style.display = "block";
         }
     }
 
     function capturePhoto() {
-        if (!camStream || !elVideoIn.videoWidth) {
-            showCamError("Kamera belum siap. Tunggu sebentar lalu tekan Ambil Foto.");
-            return;
-        }
-
-        const maxWidth = 480;
-        const scale = elVideoIn.videoWidth > maxWidth ? maxWidth / elVideoIn.videoWidth : 1;
-        const w = Math.round(elVideoIn.videoWidth * scale);
-        const h = Math.round(elVideoIn.videoHeight * scale);
-
-        elCanvas.width = w;
-        elCanvas.height = h;
+        if (!cameraStream) return;
+        const w = elVideoIn.videoWidth || 640;
+        const h = elVideoIn.videoHeight || 480;
+        const maxW = 640;
+        const scale = w > maxW ? maxW / w : 1;
+        elCanvas.width = Math.round(w * scale);
+        elCanvas.height = Math.round(h * scale);
         const ctx = elCanvas.getContext("2d");
-        ctx.drawImage(elVideoIn, 0, 0, w, h);
+        ctx.drawImage(elVideoIn, 0, 0, elCanvas.width, elCanvas.height);
+        capturedPhotoBase64 = elCanvas.toDataURL("image/jpeg", 0.65);
 
-        draftPhotoIn = elCanvas.toDataURL("image/jpeg", 0.55);
-
-        elPreviewIn.src = draftPhotoIn;
+        stopCamera();
+        elPreviewIn.src = capturedPhotoBase64;
         elPreviewIn.classList.remove("hidden");
         elPlaceholderIn.classList.add("hidden");
-        elBtnRetake.classList.remove("hidden");
-        elBtnOpenCam.classList.add("hidden");
+        elBtnRetakeIn.classList.remove("hidden");
+        elBtnOpenCamIn.classList.add("hidden");
+    }
 
+    function resetCameraUI() {
         stopCamera();
-        clearCamError();
-        showToast("Foto halaman sekolah berhasil diambil.", "success");
+        capturedPhotoBase64 = "";
+        elPreviewIn.src = "";
+        elPreviewIn.classList.add("hidden");
+        elPlaceholderIn.classList.remove("hidden");
+        elBtnOpenCamIn.classList.remove("hidden");
+        elBtnRetakeIn.classList.add("hidden");
+        elErrorIn.style.display = "none";
     }
 
-    function syncCameraPreview(photoData) {
-        stopCamera();
-        clearCamError();
-        if (photoData) {
-            elPreviewIn.src = photoData;
-            elPreviewIn.classList.remove("hidden");
-            elPlaceholderIn.classList.add("hidden");
-            elBtnOpenCam.classList.add("hidden");
-            elBtnRetake.classList.remove("hidden");
-        } else {
-            elPreviewIn.src = "";
-            elPreviewIn.classList.add("hidden");
-            elPlaceholderIn.classList.remove("hidden");
-            elBtnOpenCam.classList.remove("hidden");
-            elBtnRetake.classList.add("hidden");
-        }
-    }
-
-    elBtnOpenCam.addEventListener("click", openCamera);
-    elBtnCapture.addEventListener("click", capturePhoto);
-    elBtnSwitch.addEventListener("click", () => {
-        camFacingMode = camFacingMode === "environment" ? "user" : "environment";
-        openCamera();
-    });
-    elBtnRetake.addEventListener("click", openCamera);
-
-    // ========================
-    // TAB & STATUS UI
-    // ========================
-    function switchTab(tab) {
-        const isIn = tab === "in";
-        elTabBtnIn.classList.toggle("active", isIn);
-        elTabBtnOut.classList.toggle("active", !isIn);
-        elPanelIn.classList.toggle("hidden", !isIn);
-        elPanelOut.classList.toggle("hidden", isIn);
-        if (!isIn) {
-            stopCamera();
-            updateCheckoutUI();
-        }
-    }
-
-    elTabBtnIn.addEventListener("click", () => switchTab("in"));
-    elTabBtnOut.addEventListener("click", () => switchTab("out"));
-
+    // --- STATUS ABSEN MASUK ---
     function setStatusUI(status) {
-        selectedStatus = status || "Hadir";
-        elStatusPills.forEach(btn => {
-            btn.classList.toggle("active", btn.getAttribute("data-status") === selectedStatus);
+        currentStatus = status;
+        document.querySelectorAll(".status-pill").forEach(btn => {
+            btn.classList.toggle("active", btn.dataset.status === status);
         });
-        const needPhoto = selectedStatus === "Hadir";
-        elCameraSectionIn.classList.toggle("hidden", !needPhoto);
-        if (!needPhoto) stopCamera();
-    }
-
-    elStatusPills.forEach(btn => {
-        btn.addEventListener("click", () => setStatusUI(btn.getAttribute("data-status")));
-    });
-
-    // ========================
-    // LOGIKA ABSEN PULANG 16:30
-    // ========================
-    function getComposedEarlyReason() {
-        const selected = elEarlyReasonSelect.value.trim();
-        const detail = elEarlyReasonDetail.value.trim();
-        if (!selected) return "";
-        if (selected === "Lainnya") {
-            return detail ? `Lainnya: ${detail}` : "";
+        if (status === "Hadir") {
+            elCameraSectionIn.classList.remove("hidden");
+        } else {
+            stopCamera();
+            elCameraSectionIn.classList.add("hidden");
         }
-        return detail ? `${selected} (${detail})` : selected;
     }
 
     function updateCheckoutUI() {
-        const early = isEarlyCheckoutNow();
-        elEarlyReasonError.style.display = "none";
-
+        const early = isBeforeCheckoutTime();
         if (early) {
             elCheckoutStatusBox.className = "checkout-status-box early";
-            elCheckoutStatusBox.textContent = "Belum jam 16:30 (Pulang Cepat). Wajib pilih alasan pulang cepat untuk menyimpan.";
+            elCheckoutStatusBox.textContent = "Saat ini belum pukul 16:30 (Pulang Cepat). Wajib pilih alasan pulang cepat di bawah.";
             elEarlyReasonBox.classList.remove("hidden");
-            const validReason = Boolean(getComposedEarlyReason());
-            elBtnSaveOut.disabled = !validReason;
         } else {
             elCheckoutStatusBox.className = "checkout-status-box ok";
-            elCheckoutStatusBox.textContent = "Sudah masuk waktu pulang (≥ 16:30). Silakan langsung simpan absen pulang.";
+            elCheckoutStatusBox.textContent = "Sudah masuk waktu pulang (≥ 16:30). Anda dapat langsung menyimpan Absen Pulang.";
             elEarlyReasonBox.classList.add("hidden");
-            elBtnSaveOut.disabled = false;
+            elEarlyReasonError.style.display = "none";
         }
     }
 
-    elEarlyReasonSelect.addEventListener("change", updateCheckoutUI);
-    elEarlyReasonDetail.addEventListener("input", updateCheckoutUI);
+    function loadUserPanel() {
+        const dateStr = elAttendanceDate.value;
+        elActiveUserName.textContent = currentUser;
+        elActiveUserDate.textContent = "Tanggal: " + formatIndoDate(dateStr);
 
-    // ========================
-    // LOGIN / LOGOUT & SIMPAN
-    // ========================
-    function openUserPanel(idx) {
-        activeUserIdx = idx;
-        const rec = attendanceData[idx] || {};
+        const rec = currentDateData[currentUser] || {};
+        if (rec.status) {
+            setStatusUI(rec.status);
+            elBadgeTimeIn.textContent = `${rec.status} (${rec.checkInTime || "-"})`;
+            elBadgeTimeIn.className = "time-badge recorded";
+        } else {
+            setStatusUI("Hadir");
+            elBadgeTimeIn.textContent = "Belum Absen";
+            elBadgeTimeIn.className = "time-badge";
+        }
 
-        elActiveUserName.textContent = PTK_LIST[idx];
-        elActiveUserDate.textContent = `Tanggal: ${formatDateIndo(currentDateKey)}`;
-        setStatusUI(rec.status || "Hadir");
         elUserNote.value = rec.note || "";
-        draftPhotoIn = rec.photoIn || "";
-
-        const badgeIn = document.getElementById("badge-time-in");
-        if (rec.timeIn) {
-            badgeIn.textContent = `Masuk: ${rec.timeIn}`;
-            badgeIn.className = "time-badge recorded";
-        } else {
-            badgeIn.textContent = "Belum Absen";
-            badgeIn.className = "time-badge";
+        resetCameraUI();
+        if (rec.photoUrl) {
+            elPreviewIn.src = rec.photoUrl;
+            elPreviewIn.classList.remove("hidden");
+            elPlaceholderIn.classList.add("hidden");
+            elBtnRetakeIn.classList.remove("hidden");
+            elBtnOpenCamIn.classList.add("hidden");
         }
 
-        const badgeOut = document.getElementById("badge-time-out");
-        if (rec.timeOut) {
-            const label = rec.pulangStatus === "Pulang Cepat" ? `Pulang Cepat: ${rec.timeOut}` : `Pulang: ${rec.timeOut}`;
-            badgeOut.textContent = label;
-            badgeOut.className = rec.pulangStatus === "Pulang Cepat" ? "time-badge early" : "time-badge recorded";
+        if (rec.checkOutTime) {
+            elBadgeTimeOut.textContent = `Pulang (${rec.checkOutTime})`;
+            elBadgeTimeOut.className = rec.checkOutStatus === "Pulang Cepat" ? "time-badge early" : "time-badge recorded";
         } else {
-            badgeOut.textContent = "Belum Pulang";
-            badgeOut.className = "time-badge";
+            elBadgeTimeOut.textContent = "Belum Pulang";
+            elBadgeTimeOut.className = "time-badge";
         }
 
-        elEarlyReasonSelect.value = rec.earlyReasonType || "";
-        elEarlyReasonDetail.value = rec.earlyReasonDetail || "";
-
-        syncCameraPreview(draftPhotoIn);
         updateCheckoutUI();
-
-        elLoginSection.classList.add("hidden");
-        elAbsenSection.classList.remove("hidden");
     }
 
-    function logoutUser() {
-        stopCamera();
-        activeUserIdx = null;
-        draftPhotoIn = "";
-        elPtkSelect.value = "";
-        elAbsenSection.classList.add("hidden");
-        elLoginSection.classList.remove("hidden");
-        switchTab("in");
-    }
-
-    document.getElementById("btn-login").addEventListener("click", () => {
-        if (elPtkSelect.value === "") {
-            showToast("Pilih nama Anda terlebih dahulu.", "warning");
-            return;
-        }
-        openUserPanel(Number(elPtkSelect.value));
-    });
-
-    document.getElementById("btn-logout").addEventListener("click", logoutUser);
-
-    // Simpan Absen Masuk
-    document.getElementById("btn-save-in").addEventListener("click", () => {
-        if (activeUserIdx === null) return;
-        if (selectedStatus === "Hadir" && !draftPhotoIn) {
-            showToast("Wajib ambil foto halaman sekolah dulu untuk status Hadir.", "error");
-            return;
-        }
-        const existing = attendanceData[activeUserIdx] || {};
-        attendanceData[activeUserIdx] = {
-            ...existing,
-            status: selectedStatus,
-            timeIn: existing.timeIn || getCurrentTimeHM(),
-            photoIn: selectedStatus === "Hadir" ? (draftPhotoIn || existing.photoIn || "") : "",
-            note: elUserNote.value.trim()
-        };
-        if (saveData()) {
-            stopCamera();
-            openUserPanel(activeUserIdx);
-            renderRekap();
-            showToast(`Absen masuk ${PTK_LIST[activeUserIdx]} tersimpan.`, "success");
-        }
-    });
-
-    // Simpan Absen Pulang (Tanpa Foto, Validasi 16:30)
-    elBtnSaveOut.addEventListener("click", () => {
-        if (activeUserIdx === null) return;
-        const early = isEarlyCheckoutNow();
-        let pulangStatus = "Tepat Waktu";
-        let earlyReason = "";
-        let earlyReasonType = "";
-        let earlyReasonDetail = "";
-
-        if (early) {
-            earlyReason = getComposedEarlyReason();
-            if (!earlyReason) {
-                elEarlyReasonError.textContent = "Pilih alasan pulang cepat terlebih dahulu (jika Lainnya, wajib isi keterangan).";
-                elEarlyReasonError.style.display = "block";
-                showToast("Alasan pulang cepat wajib diisi.", "error");
-                return;
-            }
-            pulangStatus = "Pulang Cepat";
-            earlyReasonType = elEarlyReasonSelect.value.trim();
-            earlyReasonDetail = elEarlyReasonDetail.value.trim();
-        }
-
-        const existing = attendanceData[activeUserIdx] || {};
-        attendanceData[activeUserIdx] = {
-            ...existing,
-            status: existing.status || selectedStatus,
-            timeOut: getCurrentTimeHM(),
-            pulangStatus,
-            earlyReason,
-            earlyReasonType,
-            earlyReasonDetail
-        };
-
-        if (saveData()) {
-            openUserPanel(activeUserIdx);
-            renderRekap();
-            showToast(`Absen pulang (${pulangStatus}) tersimpan.`, "success");
-        }
-    });
-
-    // ========================
-    // REKAP KARTU & AKSI
-    // ========================
-    function getBadgeClass(status) {
-        if (status === "Hadir") return "badge-hadir";
-        if (status === "Izin") return "badge-izin";
-        if (status === "Sakit") return "badge-sakit";
-        return "badge-belum";
-    }
-
-    function calculateStats() {
-        let hadir = 0, izin = 0, sakit = 0, belum = 0, pulang = 0;
-        PTK_LIST.forEach((_, idx) => {
-            const rec = attendanceData[idx] || {};
-            if (rec.status === "Hadir") hadir++;
-            else if (rec.status === "Izin") izin++;
-            else if (rec.status === "Sakit") sakit++;
-            else belum++;
-            if (rec.timeOut) pulang++;
-        });
-
-        document.getElementById("stat-total").textContent = PTK_LIST.length;
-        document.getElementById("stat-hadir").textContent = hadir;
-        document.getElementById("stat-izin").textContent = izin;
-        document.getElementById("stat-sakit").textContent = sakit;
-        document.getElementById("stat-belum").textContent = belum;
-        document.getElementById("stat-pulang").textContent = pulang;
-
-        document.getElementById("print-date-label").textContent = `Tanggal: ${formatDateIndo(currentDateKey)}`;
-        document.getElementById("print-summary").textContent =
-            `Total: ${PTK_LIST.length} | Hadir: ${hadir} | Izin: ${izin} | Sakit: ${sakit} | Belum: ${belum} | Pulang: ${pulang}`;
-
-        return { total: PTK_LIST.length, hadir, izin, sakit, belum, pulang };
-    }
-
+    // --- RENDER REKAP ---
     function renderRekap() {
-        const cards = PTK_LIST.map((name, idx) => {
-            const rec = attendanceData[idx] || {};
-            const st = rec.status || "Belum Absen";
-            const timeIn = rec.timeIn || "-";
-            const timeOut = rec.timeOut || "-";
+        const dateStr = elAttendanceDate.value;
+        elPrintDateLabel.textContent = "Tanggal: " + formatIndoDate(dateStr);
 
-            let pulangTag = "";
-            if (rec.timeOut) {
-                pulangTag = rec.pulangStatus === "Pulang Cepat"
+        let cHadir = 0, cIzin = 0, cSakit = 0, cPulang = 0;
+        elPtkCardsList.innerHTML = "";
+
+        PTK_LIST.forEach((name, idx) => {
+            const rec = currentDateData[name] || {};
+            const st = rec.status || "";
+            if (st === "Hadir") cHadir++;
+            else if (st === "Izin") cIzin++;
+            else if (st === "Sakit") cSakit++;
+            if (rec.checkOutTime) cPulang++;
+
+            let badgeCls = "badge-belum";
+            let badgeLabel = "Belum Absen";
+            if (st === "Hadir") { badgeCls = "badge-hadir"; badgeLabel = "Hadir"; }
+            else if (st === "Izin") { badgeCls = "badge-izin"; badgeLabel = "Izin"; }
+            else if (st === "Sakit") { badgeCls = "badge-sakit"; badgeLabel = "Sakit"; }
+
+            const card = document.createElement("div");
+            card.className = "ptk-card";
+
+            let checkoutHtml = `<span>Pulang: <strong>-</strong></span>`;
+            if (rec.checkOutTime) {
+                const pill = rec.checkOutStatus === "Pulang Cepat"
                     ? `<span class="early-pill">Pulang Cepat</span>`
                     : `<span class="ontime-pill">Tepat Waktu</span>`;
+                checkoutHtml = `<span>Pulang: <strong>${rec.checkOutTime}</strong>${pill}</span>`;
             }
 
-            const thumbHtml = rec.photoIn
-                ? `<img src="${rec.photoIn}" class="photo-thumb" alt="Foto Masuk" data-zoom-title="${escapeHtml(name)} - Masuk (${escapeHtml(timeIn)})">`
+            const photoHtml = rec.photoUrl
+                ? `<img src="${rec.photoUrl}" class="photo-thumb" alt="Foto ${name}" data-name="${name}">`
                 : "";
 
-            const notesParts = [];
-            if (rec.note) notesParts.push(`Catatan: ${escapeHtml(rec.note)}`);
-            if (rec.earlyReason) notesParts.push(`Alasan pulang cepat: ${escapeHtml(rec.earlyReason)}`);
-            const noteHtml = notesParts.length
-                ? `<div class="ptk-note">${notesParts.join(" &bull; ")}</div>`
-                : "";
+            let noteHtml = "";
+            if (rec.note || rec.earlyReason) {
+                const parts = [];
+                if (rec.note) parts.push(`Catatan: ${rec.note}`);
+                if (rec.earlyReason) parts.push(`Alasan pulang cepat: ${rec.earlyReason}`);
+                noteHtml = `<div class="ptk-note">${parts.join(" | ")}</div>`;
+            }
 
-            return `
-                <article class="ptk-card">
-                    <div class="ptk-card-top">
-                        <div class="ptk-card-name">
-                            <span class="ptk-card-num">${idx + 1}.</span>${escapeHtml(name)}
-                        </div>
-                        <span class="status-badge ${getBadgeClass(rec.status)}">${escapeHtml(st)}</span>
+            card.innerHTML = `
+                <div class="ptk-card-top">
+                    <div class="ptk-card-name"><span class="ptk-card-num">${idx + 1}.</span>${name}</div>
+                    <span class="status-badge ${badgeCls}">${badgeLabel}</span>
+                </div>
+                <div class="ptk-card-meta">
+                    <div class="ptk-times">
+                        <span>Masuk: <strong>${rec.checkInTime || "-"}</strong></span>
+                        ${checkoutHtml}
                     </div>
-                    <div class="ptk-card-meta">
-                        <div class="ptk-times">
-                            <div>Masuk: <strong>${escapeHtml(timeIn)}</strong></div>
-                            <div>Pulang: <strong>${escapeHtml(timeOut)}</strong>${pulangTag}</div>
-                        </div>
-                        ${thumbHtml}
-                    </div>
-                    ${noteHtml}
-                </article>
+                    ${photoHtml}
+                </div>
+                ${noteHtml}
             `;
+
+            const thumb = card.querySelector(".photo-thumb");
+            if (thumb) {
+                thumb.addEventListener("click", () => {
+                    elPhotoModalTitle.textContent = "Bukti Foto: " + name;
+                    elPhotoModalImg.src = rec.photoUrl;
+                    elPhotoModal.classList.add("open");
+                });
+            }
+
+            elPtkCardsList.appendChild(card);
         });
 
-        elPtkCardsList.innerHTML = cards.join("");
-        calculateStats();
+        const total = PTK_LIST.length;
+        const cBelum = total - (cHadir + cIzin + cSakit);
+        elStatTotal.textContent = total;
+        elStatHadir.textContent = cHadir;
+        elStatIzin.textContent = cIzin;
+        elStatSakit.textContent = cSakit;
+        elStatBelum.textContent = cBelum;
+        elStatPulang.textContent = cPulang;
+        elPrintSummary.textContent = `Total: ${total} | Hadir: ${cHadir} | Izin: ${cIzin} | Sakit: ${cSakit} | Belum: ${cBelum} | Pulang: ${cPulang}`;
     }
 
-    // Zoom modal foto masuk
-    const elPhotoModal = document.getElementById("photo-modal");
-    const elPhotoModalImg = document.getElementById("photo-modal-img");
-    const elPhotoModalTitle = document.getElementById("photo-modal-title");
-
-    elPtkCardsList.addEventListener("click", (e) => {
-        const img = e.target.closest("img.photo-thumb");
-        if (!img) return;
-        elPhotoModalTitle.textContent = img.getAttribute("data-zoom-title") || "Bukti Foto Masuk";
-        elPhotoModalImg.src = img.src;
-        elPhotoModal.classList.add("open");
+    // --- EVENT LISTENERS ---
+    elBtnLogin.addEventListener("click", () => {
+        const val = elPtkSelect.value;
+        if (!val) {
+            showToast("Pilih nama PTK terlebih dahulu.", "warning");
+            return;
+        }
+        currentUser = val;
+        elLoginSection.classList.add("hidden");
+        elAbsenSection.classList.remove("hidden");
+        elTabBtnIn.click();
+        loadUserPanel();
     });
 
-    document.getElementById("btn-close-photo-modal").addEventListener("click", () => {
-        elPhotoModal.classList.remove("open");
+    elBtnLogout.addEventListener("click", () => {
+        stopCamera();
+        currentUser = "";
+        elAbsenSection.classList.add("hidden");
+        elLoginSection.classList.remove("hidden");
     });
+
+    elTabBtnIn.addEventListener("click", () => {
+        elTabBtnIn.classList.add("active");
+        elTabBtnOut.classList.remove("active");
+        elPanelIn.classList.remove("hidden");
+        elPanelOut.classList.add("hidden");
+    });
+
+    elTabBtnOut.addEventListener("click", () => {
+        stopCamera();
+        elTabBtnOut.classList.add("active");
+        elTabBtnIn.classList.remove("active");
+        elPanelOut.classList.remove("hidden");
+        elPanelIn.classList.add("hidden");
+        updateCheckoutUI();
+    });
+
+    document.querySelectorAll(".status-pill").forEach(btn => {
+        btn.addEventListener("click", () => setStatusUI(btn.dataset.status));
+    });
+
+    elBtnOpenCamIn.addEventListener("click", startCamera);
+    elBtnCaptureIn.addEventListener("click", capturePhoto);
+    elBtnSwitchIn.addEventListener("click", () => {
+        facingMode = facingMode === "environment" ? "user" : "environment";
+        startCamera();
+    });
+    elBtnRetakeIn.addEventListener("click", () => {
+        capturedPhotoBase64 = "";
+        startCamera();
+    });
+
+    // SIMPAN ABSEN MASUK
+    elBtnSaveIn.addEventListener("click", async () => {
+        const dateStr = elAttendanceDate.value;
+        const existing = currentDateData[currentUser] || {};
+        if (currentStatus === "Hadir" && !capturedPhotoBase64 && !existing.photoUrl) {
+            showToast("Wajib ambil foto halaman sekolah untuk status Hadir.", "error");
+            return;
+        }
+
+        const timeNow = getTimeHM();
+        const noteVal = elUserNote.value.trim();
+
+        elBtnSaveIn.disabled = true;
+        elBtnSaveIn.textContent = "Menyimpan ke Google Sheets...";
+
+        const payload = {
+            type: "masuk",
+            date: dateStr,
+            name: currentUser,
+            status: currentStatus,
+            checkInTime: timeNow,
+            note: noteVal,
+            photoBase64: currentStatus === "Hadir" ? capturedPhotoBase64 : "",
+            photoUrl: existing.photoUrl || ""
+        };
+
+        const res = await kirimKeGoogleSheets(payload);
+        const savedPhotoUrl = (res && res.photoUrl) ? res.photoUrl : (capturedPhotoBase64 || existing.photoUrl || "");
+
+        currentDateData[currentUser] = {
+            ...existing,
+            status: currentStatus,
+            checkInTime: timeNow,
+            note: noteVal,
+            photoUrl: savedPhotoUrl
+        };
+        saveLocalData(dateStr, currentDateData);
+        renderRekap();
+        loadUserPanel();
+
+        elBtnSaveIn.disabled = false;
+        elBtnSaveIn.textContent = "Simpan Absen Masuk";
+
+        if (res && res.ok) {
+            showToast("Absen masuk berhasil tersimpan ke Google Sheets!", "success");
+            setSyncBadge("Tersinkron ke Google Sheets", "ok");
+        } else {
+            showToast("Tersimpan lokal, tapi gagal kirim ke Google Sheets.", "warning");
+            setSyncBadge("Gagal kirim ke server", "error");
+        }
+    });
+
+    // SIMPAN ABSEN PULANG
+    elBtnSaveOut.addEventListener("click", async () => {
+        const dateStr = elAttendanceDate.value;
+        const early = isBeforeCheckoutTime();
+        let reasonText = "";
+
+        if (early) {
+            const sel = elEarlyReasonSelect.value;
+            const det = elEarlyReasonDetail.value.trim();
+            if (!sel) {
+                elEarlyReasonError.textContent = "Pilih alasan pulang cepat terlebih dahulu.";
+                elEarlyReasonError.style.display = "block";
+                return;
+            }
+            if (sel === "Lainnya" && !det) {
+                elEarlyReasonError.textContent = "Isi keterangan tambahan jika memilih Lainnya.";
+                elEarlyReasonError.style.display = "block";
+                return;
+            }
+            elEarlyReasonError.style.display = "none";
+            reasonText = det ? `${sel} - ${det}` : sel;
+        }
+
+        const timeNow = getTimeHM();
+        const checkOutStatus = early ? "Pulang Cepat" : "Tepat Waktu";
+
+        elBtnSaveOut.disabled = true;
+        elBtnSaveOut.textContent = "Menyimpan ke Google Sheets...";
+
+        const payload = {
+            type: "pulang",
+            date: dateStr,
+            name: currentUser,
+            checkOutTime: timeNow,
+            checkOutStatus: checkOutStatus,
+            earlyReason: reasonText
+        };
+
+        const res = await kirimKeGoogleSheets(payload);
+        const existing = currentDateData[currentUser] || {};
+        currentDateData[currentUser] = {
+            ...existing,
+            checkOutTime: timeNow,
+            checkOutStatus: checkOutStatus,
+            earlyReason: reasonText
+        };
+        saveLocalData(dateStr, currentDateData);
+        renderRekap();
+        loadUserPanel();
+
+        elBtnSaveOut.disabled = false;
+        elBtnSaveOut.textContent = "Simpan Absen Pulang";
+
+        if (res && res.ok) {
+            showToast("Absen pulang berhasil tersimpan ke Google Sheets!", "success");
+            setSyncBadge("Tersinkron ke Google Sheets", "ok");
+        } else {
+            showToast("Tersimpan lokal, tapi gagal kirim ke Google Sheets.", "warning");
+            setSyncBadge("Gagal kirim ke server", "error");
+        }
+    });
+
+    // TANGGAL & REFRESH CLOUD
+    elAttendanceDate.addEventListener("change", () => {
+        const d = elAttendanceDate.value;
+        currentDateData = loadLocalData(d);
+        renderRekap();
+        if (currentUser) loadUserPanel();
+        ambilDariGoogleSheets(d);
+    });
+
+    elBtnRefreshCloud.addEventListener("click", () => {
+        ambilDariGoogleSheets(elAttendanceDate.value);
+    });
+
+    // SALIN REKAP WA
+    elBtnCopyWa.addEventListener("click", () => {
+        const d = elAttendanceDate.value;
+        let lines = [
+            `*Absensi PTK SD Islam As-Sunnah Bagek Nyaka*`,
+            `Tanggal: ${formatIndoDate(d)}`,
+            `#Absensi Sementara menunggu sistem absensi pondok pulih`,
+            ``
+        ];
+        PTK_LIST.forEach((name, i) => {
+            const r = currentDateData[name] || {};
+            const st = r.status || "Belum Absen";
+            const jamIn = r.checkInTime ? ` (${r.checkInTime})` : "";
+            const jamOut = r.checkOutTime ? ` | Pulang: ${r.checkOutTime} [${r.checkOutStatus || ""}]` : "";
+            lines.push(`${i + 1}. ${name} - *${st}*${jamIn}${jamOut}`);
+        });
+        navigator.clipboard.writeText(lines.join("\n"))
+            .then(() => showToast("Rekap berhasil disalin untuk WhatsApp!", "success"))
+            .catch(() => showToast("Gagal menyalin teks.", "error"));
+    });
+
+    // UNDUH CSV
+    elBtnExportCsv.addEventListener("click", () => {
+        const d = elAttendanceDate.value;
+        const rows = [["No", "Nama PTK", "Status", "Jam Masuk", "Catatan", "Jam Pulang", "Status Pulang", "Alasan Pulang Cepat", "Link Foto"]];
+        PTK_LIST.forEach((name, i) => {
+            const r = currentDateData[name] || {};
+            rows.push([
+                i + 1, name, r.status || "Belum Absen", r.checkInTime || "",
+                r.note || "", r.checkOutTime || "", r.checkOutStatus || "",
+                r.earlyReason || "", r.photoUrl || ""
+            ]);
+        });
+        const csv = rows.map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `Absensi_PTK_${d}.csv`;
+        a.click();
+    });
+
+    elBtnPrint.addEventListener("click", () => window.print());
+
+    elBtnReset.addEventListener("click", () => elConfirmModal.classList.add("open"));
+    elBtnCancelReset.addEventListener("click", () => elConfirmModal.classList.remove("open"));
+    elBtnConfirmReset.addEventListener("click", () => {
+        const d = elAttendanceDate.value;
+        localStorage.removeItem(STORAGE_PREFIX + d);
+        currentDateData = {};
+        renderRekap();
+        if (currentUser) loadUserPanel();
+        elConfirmModal.classList.remove("open");
+        showToast("Cache lokal hari ini telah direset.", "success");
+    });
+
+    elBtnClosePhotoModal.addEventListener("click", () => elPhotoModal.classList.remove("open"));
     elPhotoModal.addEventListener("click", (e) => {
         if (e.target === elPhotoModal) elPhotoModal.classList.remove("open");
     });
 
-    // Pemilih tanggal
-    elAttendanceDate.addEventListener("change", (e) => {
-        if (!e.target.value) return;
-        currentDateKey = e.target.value;
-        loadData(currentDateKey);
-        renderRekap();
-        if (activeUserIdx !== null) openUserPanel(activeUserIdx);
-        showToast(`Menampilkan data ${formatDateShortIndo(currentDateKey)}.`, "info");
-    });
-
-    // Salin Rekap WhatsApp
-    document.getElementById("btn-copy-wa").addEventListener("click", () => {
-        const stats = calculateStats();
-        const lines = [
-            "*Absensi PTK SD Islam As-Sunnah Bagek Nyaka*",
-            "#Absensi Sementara menunggu sistem absensi pondok pulih",
-            `Tanggal: ${formatDateIndo(currentDateKey)}`,
-            "----------------------",
-            `Total: ${stats.total} | Hadir: ${stats.hadir} | Izin: ${stats.izin} | Sakit: ${stats.sakit} | Belum: ${stats.belum} | Pulang: ${stats.pulang}`,
-            "----------------------"
-        ];
-
-        PTK_LIST.forEach((name, idx) => {
-            const rec = attendanceData[idx] || {};
-            const st = rec.status || "Belum Absen";
-            const inStr = rec.timeIn ? `Masuk ${rec.timeIn}` : "";
-            let outStr = "";
-            if (rec.timeOut) {
-                outStr = `Pulang ${rec.timeOut} (${rec.pulangStatus || "Tepat Waktu"})`;
-                if (rec.earlyReason) outStr += ` - Alasan: ${rec.earlyReason}`;
-            }
-            const detail = [inStr, outStr].filter(Boolean).join(", ");
-            const note = rec.note ? ` | Ket: ${rec.note}` : "";
-            lines.push(`${idx + 1}. ${name}: *${st}*${detail ? " (" + detail + ")" : ""}${note}`);
-        });
-
-        const ta = document.createElement("textarea");
-        ta.value = lines.join("\n");
-        ta.style.position = "fixed";
-        ta.style.left = "-9999px";
-        document.body.appendChild(ta);
-        ta.select();
-        try {
-            document.execCommand("copy");
-            showToast("Rekap WhatsApp berhasil disalin!", "success");
-        } catch (err) {
-            showToast("Gagal menyalin rekap.", "error");
-        }
-        document.body.removeChild(ta);
-    });
-
-    // Unduh CSV
-    document.getElementById("btn-export-csv").addEventListener("click", () => {
-        const header = ["No", "Nama PTK", "Status", "Jam Masuk", "Jam Pulang", "Status Pulang", "Alasan Pulang Cepat", "Catatan"];
-        const rows = PTK_LIST.map((name, idx) => {
-            const rec = attendanceData[idx] || {};
-            return [
-                idx + 1,
-                `"${name.replace(/"/g, '""')}"`,
-                `"${rec.status || "Belum Absen"}"`,
-                `"${rec.timeIn || "-"}"`,
-                `"${rec.timeOut || "-"}"`,
-                `"${rec.timeOut ? (rec.pulangStatus || "Tepat Waktu") : "-"}"`,
-                `"${(rec.earlyReason || "").replace(/"/g, '""')}"`,
-                `"${(rec.note || "").replace(/"/g, '""')}"`
-            ].join(",");
-        });
-        const csv = "\uFEFF" + [header.join(","), ...rows].join("\n");
-        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `Absensi_PTK_SDI_As-Sunnah_${currentDateKey}.csv`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        showToast("File CSV berhasil diunduh!", "success");
-    });
-
-    // Cetak
-    document.getElementById("btn-print").addEventListener("click", () => {
-        calculateStats();
-        window.print();
-    });
-
-    // Reset Hari Ini
-    const elConfirmModal = document.getElementById("confirm-modal");
-    document.getElementById("btn-reset").addEventListener("click", () => {
-        document.getElementById("confirm-modal-text").textContent =
-            `Seluruh data absensi pada tanggal ${formatDateShortIndo(currentDateKey)} akan dihapus permanen dari perangkat ini.`;
-        elConfirmModal.classList.add("open");
-    });
-    document.getElementById("btn-cancel-reset").addEventListener("click", () => {
-        elConfirmModal.classList.remove("open");
-    });
-    document.getElementById("btn-confirm-reset").addEventListener("click", () => {
-        attendanceData = {};
-        saveData();
-        elConfirmModal.classList.remove("open");
-        if (activeUserIdx !== null) openUserPanel(activeUserIdx);
-        renderRekap();
-        showToast("Data tanggal ini berhasil direset.", "warning");
-    });
-    elConfirmModal.addEventListener("click", (e) => {
-        if (e.target === elConfirmModal) elConfirmModal.classList.remove("open");
-    });
-
-    // Matikan kamera otomatis saat halaman ditinggalkan
-    window.addEventListener("beforeunload", stopCamera);
-    document.addEventListener("visibilitychange", () => {
-        if (document.hidden) stopCamera();
-    });
-
-    // Inisialisasi
-    function init() {
-        populateDropdown();
-        updateClock();
-        setInterval(updateClock, 1000);
-        elAttendanceDate.value = currentDateKey;
-        loadData(currentDateKey);
-        renderRekap();
-    }
-
-    init();
+    // --- JALANKAN SAAT AWAL ---
+    populateSelect();
+    const today = getTodayISO();
+    elAttendanceDate.value = today;
+    currentDateData = loadLocalData(today);
+    renderRekap();
+    updateClock();
+    setInterval(updateClock, 1000);
+    ambilDariGoogleSheets(today);
 })();
 </script>
 </body>
