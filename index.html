@@ -107,6 +107,36 @@
             color: var(--text);
         }
 
+        /* NAVIGASI UTAMA (PISAH HALAMAN ABSENSI & REKAP) */
+        .main-nav {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            background: #e2e8f0;
+            padding: 5px;
+            border-radius: var(--radius);
+            margin-bottom: 14px;
+        }
+
+        .nav-btn {
+            min-height: 44px;
+            border: none;
+            border-radius: 10px;
+            background: transparent;
+            color: var(--text-muted);
+            font-family: inherit;
+            font-size: 0.9rem;
+            font-weight: 800;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .nav-btn.active {
+            background: var(--surface);
+            color: var(--primary);
+            box-shadow: var(--shadow);
+        }
+
         /* KARTU UMUM */
         .card {
             background: var(--surface);
@@ -169,7 +199,7 @@
             box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
         }
 
-        /* TOMBOL RAMAH SENTUHAN (MIN 44-48PX) */
+        /* TOMBOL RAMAH SENTUHAN */
         .btn {
             width: 100%;
             min-height: 46px;
@@ -253,13 +283,6 @@
             padding-bottom: 12px;
             margin-bottom: 14px;
             border-bottom: 1px solid var(--border);
-        }
-
-        .user-banner-top {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            gap: 10px;
         }
 
         .user-name {
@@ -506,7 +529,7 @@
         .stat-belum .stat-value { color: #64748b; }
         .stat-pulang .stat-value { color: var(--primary); }
 
-        /* DAFTAR KARTU REKAP PTK (TANPA GESER HORIZONTAL) */
+        /* DAFTAR KARTU REKAP PTK */
         .ptk-list {
             display: flex;
             flex-direction: column;
@@ -768,6 +791,7 @@
             body { background: #ffffff !important; font-size: 11px; }
             .no-print { display: none !important; }
             .print-only { display: block !important; }
+            #page-rekap { display: block !important; }
             .app-shell { max-width: 100%; padding: 0; }
             .card { border: none; box-shadow: none; padding: 0; margin: 0; }
             .ptk-card { break-inside: avoid; border: 1px solid #94a3b8; padding: 8px 10px; }
@@ -784,7 +808,7 @@
 <body>
 
 <main class="app-shell">
-    <!-- HEADER MINIMALIS TANPA BANNER HIJAU -->
+    <!-- HEADER MINIMALIS -->
     <header class="app-header no-print">
         <h1>Absensi PTK SD Islam As-Sunnah Bagek Nyaka</h1>
         <p class="app-subtitle">#Absensi Sementara menunggu sistem absensi pondok pulih</p>
@@ -794,6 +818,12 @@
         </div>
     </header>
 
+    <!-- NAVIGASI UTAMA (TERPISAH: ABSENSI vs REKAP) -->
+    <nav class="main-nav no-print" aria-label="Menu Utama">
+        <button type="button" class="nav-btn active" id="nav-btn-absensi">Absensi</button>
+        <button type="button" class="nav-btn" id="nav-btn-rekap">Rekap PTK</button>
+    </nav>
+
     <!-- PRINT HEADER -->
     <div class="print-only print-header">
         <h2 style="font-size:15px;font-weight:800;">Absensi PTK SD Islam As-Sunnah Bagek Nyaka</h2>
@@ -801,175 +831,178 @@
         <p id="print-date-label" style="font-size:11px;font-weight:700;margin-top:4px;">Tanggal: -</p>
     </div>
 
-    <!-- BAGIAN 1: LOGIN TANPA PASSWORD & TANPA PENCARIAN -->
-    <section class="card no-print" id="login-section">
-        <h2 class="card-title">Login Sebagai</h2>
-        <p class="card-desc">Pilih nama Anda untuk melakukan Absen Masuk atau Absen Pulang.</p>
-        <div class="stack" style="margin-top:12px;">
-            <div>
-                <label class="form-label" for="ptk-select">Nama PTK</label>
-                <select id="ptk-select">
-                    <option value="">-- Pilih Nama PTK --</option>
-                </select>
+    <!-- ===================================================
+         HALAMAN 1: ABSENSI (LOGIN + ABSEN MASUK & PULANG)
+         =================================================== -->
+    <div id="page-absensi" class="no-print">
+        <!-- BAGIAN LOGIN TANPA PASSWORD -->
+        <section class="card" id="login-section">
+            <h2 class="card-title">Login Sebagai</h2>
+            <p class="card-desc">Pilih nama Anda untuk melakukan Absen Masuk atau Absen Pulang.</p>
+            <div class="stack" style="margin-top:12px;">
+                <div>
+                    <label class="form-label" for="ptk-select">Nama PTK</label>
+                    <select id="ptk-select">
+                        <option value="">-- Pilih Nama PTK --</option>
+                    </select>
+                </div>
+                <button type="button" class="btn btn-primary" id="btn-login">Masuk</button>
             </div>
-            <button type="button" class="btn btn-primary" id="btn-login">Masuk</button>
-        </div>
-    </section>
+        </section>
 
-    <!-- BAGIAN 2: PANEL ABSEN MANDIRI -->
-    <section class="card no-print hidden" id="absen-section">
-        <div class="user-banner">
-            <div class="user-banner-top">
+        <!-- BAGIAN PANEL ABSEN MANDIRI -->
+        <section class="card hidden" id="absen-section">
+            <div class="user-banner">
                 <div>
                     <div class="user-name" id="active-user-name">-</div>
                     <div class="user-meta" id="active-user-date">Tanggal: -</div>
                 </div>
-            </div>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-logout">Ganti Akun / Keluar</button>
-        </div>
-
-        <!-- TAB MASUK / PULANG -->
-        <div class="tab-bar">
-            <button type="button" class="tab-btn active" id="tab-btn-in">Absen Masuk</button>
-            <button type="button" class="tab-btn" id="tab-btn-out">Absen Pulang</button>
-        </div>
-
-        <!-- PANEL ABSEN MASUK -->
-        <div id="panel-in" class="stack">
-            <div class="section-head-row">
-                <strong style="font-size:0.94rem;">Status Kehadiran</strong>
-                <span class="time-badge" id="badge-time-in">Belum Absen</span>
+                <button type="button" class="btn btn-outline btn-sm" id="btn-logout">Ganti Akun / Keluar</button>
             </div>
 
-            <div class="status-grid">
-                <button type="button" class="status-pill" data-status="Hadir">Hadir</button>
-                <button type="button" class="status-pill" data-status="Izin">Izin</button>
-                <button type="button" class="status-pill" data-status="Sakit">Sakit</button>
+            <!-- TAB MASUK / PULANG -->
+            <div class="tab-bar">
+                <button type="button" class="tab-btn active" id="tab-btn-in">Absen Masuk</button>
+                <button type="button" class="tab-btn" id="tab-btn-out">Absen Pulang</button>
             </div>
 
-            <div>
-                <label class="form-label" for="user-note">Catatan / Keterangan (opsional)</label>
-                <input type="text" id="user-note" placeholder="Contoh: Rapat, izin keperluan keluarga, dll.">
-            </div>
-
-            <!-- KOTAK KAMERA REAL-TIME (WAJIB UNTUK HADIR) -->
-            <div class="camera-box" id="camera-section-in">
-                <div class="camera-instruction">
-                    Ambil foto halaman sekolah depan anda saat ini.
+            <!-- PANEL ABSEN MASUK -->
+            <div id="panel-in" class="stack">
+                <div class="section-head-row">
+                    <strong style="font-size:0.94rem;">Status Kehadiran</strong>
+                    <span class="time-badge" id="badge-time-in">Belum Absen</span>
                 </div>
-                <div class="camera-viewport">
-                    <video id="video-in" autoplay playsinline muted class="hidden"></video>
-                    <img id="preview-in" alt="Bukti Foto Masuk" class="hidden">
-                    <div class="camera-placeholder" id="placeholder-in">
-                        Kamera belum aktif.<br>Tekan <strong>Buka Kamera</strong> di bawah.
+
+                <div class="status-grid">
+                    <button type="button" class="status-pill" data-status="Hadir">Hadir</button>
+                    <button type="button" class="status-pill" data-status="Izin">Izin</button>
+                    <button type="button" class="status-pill" data-status="Sakit">Sakit</button>
+                </div>
+
+                <div>
+                    <label class="form-label" for="user-note">Catatan / Keterangan (opsional)</label>
+                    <input type="text" id="user-note" placeholder="Contoh: Rapat, izin keperluan keluarga, dll.">
+                </div>
+
+                <!-- KOTAK KAMERA REAL-TIME -->
+                <div class="camera-box" id="camera-section-in">
+                    <div class="camera-instruction">
+                        Ambil foto halaman sekolah depan anda saat ini.
+                    </div>
+                    <div class="camera-viewport">
+                        <video id="video-in" autoplay playsinline muted class="hidden"></video>
+                        <img id="preview-in" alt="Bukti Foto Masuk" class="hidden">
+                        <div class="camera-placeholder" id="placeholder-in">
+                            Kamera belum aktif.<br>Tekan <strong>Buka Kamera</strong> di bawah.
+                        </div>
+                    </div>
+                    <div class="camera-error" id="error-in"></div>
+                    <div class="stack" style="gap:8px;">
+                        <button type="button" class="btn btn-primary btn-sm" id="btn-open-cam-in">Buka Kamera</button>
+                        <div class="btn-row hidden" id="cam-active-controls">
+                            <button type="button" class="btn btn-primary btn-sm" id="btn-capture-in">Ambil Foto</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="btn-switch-in">Balik Kamera</button>
+                        </div>
+                        <button type="button" class="btn btn-outline btn-sm hidden" id="btn-retake-in">Foto Ulang</button>
                     </div>
                 </div>
-                <div class="camera-error" id="error-in"></div>
+
+                <button type="button" class="btn btn-primary" id="btn-save-in">Simpan Absen Masuk</button>
+            </div>
+
+            <!-- PANEL ABSEN PULANG -->
+            <div id="panel-out" class="stack hidden">
+                <div class="section-head-row">
+                    <strong style="font-size:0.94rem;">Absen Pulang (Jadwal 16:30)</strong>
+                    <span class="time-badge" id="badge-time-out">Belum Pulang</span>
+                </div>
+
+                <div class="checkout-status-box ok" id="checkout-status-box">
+                    Memeriksa waktu saat ini...
+                </div>
+
+                <div class="early-reason-box hidden" id="early-reason-box">
+                    <div>
+                        <label class="form-label" for="early-reason-select">Alasan Pulang Cepat (Wajib)</label>
+                        <select id="early-reason-select">
+                            <option value="">-- Pilih Alasan --</option>
+                            <option value="Sakit">Sakit</option>
+                            <option value="Keperluan Keluarga">Keperluan Keluarga</option>
+                            <option value="Dinas Luar">Dinas Luar</option>
+                            <option value="Lainnya">Lainnya</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="early-reason-detail">Keterangan Tambahan</label>
+                        <textarea id="early-reason-detail" placeholder="Tuliskan keterangan singkat (wajib jika memilih Lainnya)..."></textarea>
+                    </div>
+                    <div class="field-error" id="early-reason-error"></div>
+                </div>
+
+                <p class="card-desc">Absen pulang tidak memerlukan foto kamera.</p>
+                <button type="button" class="btn btn-dark" id="btn-save-out">Simpan Absen Pulang</button>
+            </div>
+        </section>
+    </div>
+
+    <!-- ===================================================
+         HALAMAN 2: REKAP & DAFTAR LENGKAP 33 PTK (TERPISAH)
+         =================================================== -->
+    <div id="page-rekap" class="hidden">
+        <section class="card" id="rekap-section">
+            <div class="no-print">
+                <h2 class="card-title">Rekap &amp; Daftar Kehadiran PTK</h2>
+                <p class="card-desc">Tersinkronisasi langsung dengan Google Sheets database sekolah.</p>
+                <div id="sync-status" class="sync-badge">Menunggu sinkronisasi...</div>
+
+                <div style="margin-top:12px;">
+                    <label class="form-label" for="attendance-date">Tanggal Absensi</label>
+                    <input type="date" id="attendance-date">
+                </div>
+
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-label">Total</div>
+                        <div class="stat-value" id="stat-total">33</div>
+                    </div>
+                    <div class="stat-card stat-hadir">
+                        <div class="stat-label">Hadir</div>
+                        <div class="stat-value" id="stat-hadir">0</div>
+                    </div>
+                    <div class="stat-card stat-izin">
+                        <div class="stat-label">Izin</div>
+                        <div class="stat-value" id="stat-izin">0</div>
+                    </div>
+                    <div class="stat-card stat-sakit">
+                        <div class="stat-label">Sakit</div>
+                        <div class="stat-value" id="stat-sakit">0</div>
+                    </div>
+                    <div class="stat-card stat-belum">
+                        <div class="stat-label">Belum</div>
+                        <div class="stat-value" id="stat-belum">33</div>
+                    </div>
+                    <div class="stat-card stat-pulang">
+                        <div class="stat-label">Pulang</div>
+                        <div class="stat-value" id="stat-pulang">0</div>
+                    </div>
+                </div>
+
                 <div class="stack" style="gap:8px;">
-                    <button type="button" class="btn btn-primary btn-sm" id="btn-open-cam-in">Buka Kamera</button>
-                    <div class="btn-row hidden" id="cam-active-controls">
-                        <button type="button" class="btn btn-primary btn-sm" id="btn-capture-in">Ambil Foto</button>
-                        <button type="button" class="btn btn-outline btn-sm" id="btn-switch-in">Balik Kamera</button>
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-cloud">Muat Ulang Data dari Google Sheets</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-copy-wa">Salin Rekap WhatsApp</button>
+                    <div class="btn-row">
+                        <button type="button" class="btn btn-dark btn-sm" id="btn-export-csv">Unduh CSV</button>
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-print">Cetak</button>
                     </div>
-                    <button type="button" class="btn btn-outline btn-sm hidden" id="btn-retake-in">Foto Ulang</button>
+                    <button type="button" class="btn btn-danger-outline btn-sm" id="btn-reset">Reset Lokal Hari Ini</button>
                 </div>
             </div>
 
-            <button type="button" class="btn btn-primary" id="btn-save-in">Simpan Absen Masuk</button>
-        </div>
+            <div class="print-only" id="print-summary" style="font-size:11px;font-weight:700;margin-bottom:8px;"></div>
 
-        <!-- PANEL ABSEN PULANG (TANPA FOTO, JADWAL 16:30) -->
-        <div id="panel-out" class="stack hidden">
-            <div class="section-head-row">
-                <strong style="font-size:0.94rem;">Absen Pulang (Jadwal 16:30)</strong>
-                <span class="time-badge" id="badge-time-out">Belum Pulang</span>
-            </div>
-
-            <div class="checkout-status-box ok" id="checkout-status-box">
-                Memeriksa waktu saat ini...
-            </div>
-
-            <!-- KOTAK ALASAN PULANG CEPAT (MUNCUL JIKA < 16:30) -->
-            <div class="early-reason-box hidden" id="early-reason-box">
-                <div>
-                    <label class="form-label" for="early-reason-select">Alasan Pulang Cepat (Wajib)</label>
-                    <select id="early-reason-select">
-                        <option value="">-- Pilih Alasan --</option>
-                        <option value="Sakit">Sakit</option>
-                        <option value="Keperluan Keluarga">Keperluan Keluarga</option>
-                        <option value="Dinas Luar">Dinas Luar</option>
-                        <option value="Lainnya">Lainnya</option>
-                    </select>
-                </div>
-                <div>
-                    <label class="form-label" for="early-reason-detail">Keterangan Tambahan</label>
-                    <textarea id="early-reason-detail" placeholder="Tuliskan keterangan singkat (wajib jika memilih Lainnya)..."></textarea>
-                </div>
-                <div class="field-error" id="early-reason-error"></div>
-            </div>
-
-            <p class="card-desc">Absen pulang tidak memerlukan foto kamera.</p>
-            <button type="button" class="btn btn-dark" id="btn-save-out">Simpan Absen Pulang</button>
-        </div>
-    </section>
-
-    <!-- BAGIAN 3: REKAP & DAFTAR LENGKAP 33 PTK (LANGSUNG TERBUKA) -->
-    <section class="card" id="rekap-section">
-        <div class="no-print">
-            <h2 class="card-title">Rekap &amp; Daftar Kehadiran PTK</h2>
-            <p class="card-desc">Tersinkronisasi langsung dengan Google Sheets database sekolah.</p>
-            <div id="sync-status" class="sync-badge">Menunggu sinkronisasi...</div>
-
-            <div style="margin-top:12px;">
-                <label class="form-label" for="attendance-date">Tanggal Absensi</label>
-                <input type="date" id="attendance-date">
-            </div>
-
-            <!-- KARTU RINGKASAN (3x2) -->
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <div class="stat-label">Total</div>
-                    <div class="stat-value" id="stat-total">33</div>
-                </div>
-                <div class="stat-card stat-hadir">
-                    <div class="stat-label">Hadir</div>
-                    <div class="stat-value" id="stat-hadir">0</div>
-                </div>
-                <div class="stat-card stat-izin">
-                    <div class="stat-label">Izin</div>
-                    <div class="stat-value" id="stat-izin">0</div>
-                </div>
-                <div class="stat-card stat-sakit">
-                    <div class="stat-label">Sakit</div>
-                    <div class="stat-value" id="stat-sakit">0</div>
-                </div>
-                <div class="stat-card stat-belum">
-                    <div class="stat-label">Belum</div>
-                    <div class="stat-value" id="stat-belum">33</div>
-                </div>
-                <div class="stat-card stat-pulang">
-                    <div class="stat-label">Pulang</div>
-                    <div class="stat-value" id="stat-pulang">0</div>
-                </div>
-            </div>
-
-            <!-- TOMBOL AKSI -->
-            <div class="stack" style="gap:8px;">
-                <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-cloud">Muat Ulang Data dari Google Sheets</button>
-                <button type="button" class="btn btn-primary btn-sm" id="btn-copy-wa">Salin Rekap WhatsApp</button>
-                <div class="btn-row">
-                    <button type="button" class="btn btn-dark btn-sm" id="btn-export-csv">Unduh CSV</button>
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-print">Cetak</button>
-                </div>
-                <button type="button" class="btn btn-danger-outline btn-sm" id="btn-reset">Reset Lokal Hari Ini</button>
-            </div>
-        </div>
-
-        <div class="print-only" id="print-summary" style="font-size:11px;font-weight:700;margin-bottom:8px;"></div>
-
-        <!-- DAFTAR KARTU RINGKAS PER PTK -->
-        <div class="ptk-list" id="ptk-cards-list"></div>
-    </section>
+            <div class="ptk-list" id="ptk-cards-list"></div>
+        </section>
+    </div>
 
     <footer class="app-footer no-print">
         SD Islam As-Sunnah Bagek Nyaka &bull; Terhubung ke Google Sheets
@@ -993,7 +1026,7 @@
 <div class="modal-backdrop no-print" id="confirm-modal">
     <div class="modal-card">
         <div class="modal-title">Reset Data Lokal Hari Ini?</div>
-        <p class="modal-text" id="confirm-modal-text">Seluruh cache absensi pada tanggal ini akan dihapus dari perangkat ini. Data di Google Sheets tetap aman.</p>
+        <p class="modal-text">Seluruh cache absensi pada tanggal ini akan dihapus dari perangkat ini. Data di Google Sheets tetap aman.</p>
         <div class="btn-row">
             <button type="button" class="btn btn-outline btn-sm" id="btn-cancel-reset">Batal</button>
             <button type="button" class="btn btn-danger btn-sm" id="btn-confirm-reset">Ya, Reset</button>
@@ -1004,7 +1037,7 @@
 <!-- TOAST -->
 <div class="toast-wrap no-print" id="toast-wrap"></div>
 
-<!-- CANVAS TERSEMBUNYI UNTUK KOMPRESI FOTO -->
+<!-- CANVAS KOMPRESI FOTO -->
 <canvas id="capture-canvas" class="hidden"></canvas>
 
 <script>
@@ -1012,7 +1045,7 @@
     "use strict";
 
     // === URL GOOGLE APPS SCRIPT DATABASE ===
-    const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzS_SUVVGfWLZ0pB8M59BA-F37Lwik_omNPh5RlYhQBiSoCBw0RsNFqCbaiigtpDrtvZw/exec";
+    const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbynqsb4SiZ_YhngpxwuYgxDSolSCoubGzboVrkA9PLTxo_vsERBvjyVWT-sacuxqWCoGQ/exec";
 
     // Daftar lengkap 33 PTK SD Islam As-Sunnah Bagek Nyaka
     const PTK_LIST = [
@@ -1068,6 +1101,11 @@
     const elLiveClock = document.getElementById("live-clock");
     const elPrintDateLabel = document.getElementById("print-date-label");
     const elPrintSummary = document.getElementById("print-summary");
+
+    const elNavBtnAbsensi = document.getElementById("nav-btn-absensi");
+    const elNavBtnRekap = document.getElementById("nav-btn-rekap");
+    const elPageAbsensi = document.getElementById("page-absensi");
+    const elPageRekap = document.getElementById("page-rekap");
 
     const elLoginSection = document.getElementById("login-section");
     const elAbsenSection = document.getElementById("absen-section");
@@ -1130,6 +1168,27 @@
     const elBtnConfirmReset = document.getElementById("btn-confirm-reset");
     const elCanvas = document.getElementById("capture-canvas");
     const elToastWrap = document.getElementById("toast-wrap");
+
+    // --- NAVIGASI HALAMAN ABSENSI vs REKAP ---
+    function switchPage(page) {
+        if (page === "rekap") {
+            stopCamera();
+            elNavBtnAbsensi.classList.remove("active");
+            elNavBtnRekap.classList.add("active");
+            elPageAbsensi.classList.add("hidden");
+            elPageRekap.classList.remove("hidden");
+            renderRekap();
+            ambilDariGoogleSheets(elAttendanceDate.value);
+        } else {
+            elNavBtnRekap.classList.remove("active");
+            elNavBtnAbsensi.classList.add("active");
+            elPageRekap.classList.add("hidden");
+            elPageAbsensi.classList.remove("hidden");
+        }
+    }
+
+    elNavBtnAbsensi.addEventListener("click", () => switchPage("absensi"));
+    elNavBtnRekap.addEventListener("click", () => switchPage("rekap"));
 
     // --- UTILITAS TANGGAL & WAKTU ---
     function getTodayISO() {
